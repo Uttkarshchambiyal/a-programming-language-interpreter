@@ -234,3 +234,5 @@
           return this.isAlpha(ch) || (ch >= '0' && ch <= '9');
       }
   }
+
+  module.exports = { Lexer };
