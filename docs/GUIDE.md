@@ -1,130 +1,165 @@
-# A Programming Language Interpreter
+# Interpreter walkthrough
 
-A learning project by [Uttkarsh Chambiyal](https://github.com/Uttkarshchambiyal): build an interpreter for a subset of JavaScript, one piece at a time.
+This guide explains the current implementation of [A Programming Language Interpreter](../README.md). It is a small JavaScript-like language implemented in JavaScript, with a working path from source text to evaluated variable bindings.
 
-The [animated README](../README.md) is a monochrome LCD console inspired by the supplied Uptime Pet component. This page provides the same information as selectable text, with working commands and source links. The console is a rendered animation; its controls and activity indicators are illustrations.
-
-## Current state
-
-| Stage | Status | Current implementation |
-| --- | --- | --- |
-| Lexer | In progress | Scans source characters and produces tokens. |
-| Parser | Started | AST constructors and token-navigation helpers. |
-| Environments / scopes | Planned | Variable bindings and lexical scope. |
-| Evaluator | Planned | Walk an AST and execute a program. |
-
-The project does not execute JavaScript programs yet. There is no REPL, file runner, exported library API, or automated test suite.
-
-## Try the lexer
-
-Install Git and Node.js. The interpreter has no npm dependencies.
-
-```bash
-git clone https://github.com/Uttkarshchambiyal/a-programming-language-interpreter.git
-cd a-programming-language-interpreter
-node docs/lexer-demo.cjs
-```
-
-The documentation helper loads the actual lexer with Node's `vm`, because the implementation currently defines classes without exporting them. It scans:
+## Start with a complete program
 
 ```js
-let score = 42;
+let score = 2 + 3;
+let total = score * 4;
 ```
 
-Expected output:
+The first declaration binds `score` to `5`. The second reads that binding, multiplies it by `4`, and binds `total` to `20`.
 
-| Type | Value | Line |
+From the repository root, run the [sample runner](../a-programming-language-interpreter/run.js):
+
+```bash
+node a-programming-language-interpreter/run.js
+```
+
+The runner's `source` string and selected `env.get(...)` name determine its output. Edit both when changing the example. The program above is also available as a complete copyable module example in the [README](../README.md#run-your-first-program).
+
+## 1. Source text becomes tokens
+
+[`Lexer`](../a-programming-language-interpreter/lexer.js) tracks the source string, character position, current line, and collected tokens. `peek()` looks at the next character; `advance()` consumes it. Dedicated methods read numbers, words, and double-quoted strings.
+
+```js
+const { Lexer } = require('./a-programming-language-interpreter/lexer.js');
+const tokens = new Lexer('let score = 42;').tokenize();
+console.table(tokens);
+```
+
+Each token has three fields:
+
+```js
+{ type: 'NUMBER', value: 42, line: 1 }
+```
+
+An `EOF` token ends the stream. Try the existing helper with `node docs/lexer-demo.cjs`.
+
+The lexer recognizes more symbols than the parser accepts. A token for a comparison, boolean, or brace does not provide an executable language feature by itself. Some keyword and equality token types are still missing from `TokenType`.
+
+## 2. Tokens become a syntax tree
+
+[`Parser`](../a-programming-language-interpreter/parser.js) walks the token array with its own cursor. `expect(type)` consumes a matching token or throws an error.
+
+Its current grammar can be summarized as follows:
+
+```text
+program        = declaration* EOF ;
+declaration    = "let" IDENTIFIER "=" expression ";" ;
+expression     = multiplication (("+" | "-") multiplication)* ;
+multiplication = primary (("*" | "/") primary)* ;
+primary        = NUMBER | STRING | IDENTIFIER | "(" expression ")" ;
+```
+
+`STRING` is part of parsing, but string evaluation is still missing. Every top-level statement must be a `let` declaration, with an initializer and a semicolon.
+
+For `let score = 2 + 3;`, the AST is:
+
+```json
+{
+  "type": "Program",
+  "body": [
+    {
+      "type": "LetDeclaration",
+      "name": "score",
+      "initializer": {
+        "type": "BinaryExpression",
+        "left": { "type": "NumberLiteral", "value": 2 },
+        "operator": "+",
+        "right": { "type": "NumberLiteral", "value": 3 }
+      }
+    }
+  ]
+}
+```
+
+To inspect any parsed program:
+
+```js
+const { Parser } = require('./a-programming-language-interpreter/parser.js');
+const program = new Parser(tokens).parseProgram();
+console.log(JSON.stringify(program, null, 2));
+```
+
+These snippets build on the lexer example above. Run them together in a Node.js script at the repository root, or use the complete example in the README.
+
+### Why precedence works
+
+`parseExpression()` delegates to `parseMultiplication()` before consuming `+` or `-`. `parseMultiplication()` consumes `*` and `/` over primary expressions. Parentheses call back into expression parsing.
+
+Consequently:
+
+| Expression inside a declaration | Result |
+| --- | --- |
+| `2 + 3 * 4` | `14` |
+| `(2 + 3) * 4` | `20` |
+| `10 - 3 - 2` | `5` |
+| `8 / 2 / 2` | `2` |
+| `7 / 2` | `3.5` |
+| `0 - 3` | `-3` |
+
+Literal input is limited to integers, even though arithmetic can produce fractions or negative values.
+
+## 3. The syntax tree becomes values
+
+[`evaluate(node, env)`](../a-programming-language-interpreter/interpreter.js) recursively handles five node types:
+
+| Node | Evaluation |
+| --- | --- |
+| `NumberLiteral` | Return its numeric value. |
+| `BinaryExpression` | Evaluate both operands and apply `+`, `-`, `*`, or `/`. |
+| `Identifier` | Look up the name in the environment; throw if missing. |
+| `LetDeclaration` | Evaluate its initializer, store the name/value pair, and return the value. |
+| `Program` | Evaluate declarations in order and return the environment. |
+
+The default environment is a new JavaScript `Map`. A caller may supply a map to seed or reuse bindings:
+
+```js
+const { Lexer } = require('./a-programming-language-interpreter/lexer.js');
+const { Parser } = require('./a-programming-language-interpreter/parser.js');
+const { evaluate } = require('./a-programming-language-interpreter/interpreter.js');
+
+const env = new Map([['base', 10]]);
+const tokens = new Lexer('let total = base * 2;').tokenize();
+const program = new Parser(tokens).parseProgram();
+const result = evaluate(program, env);
+
+console.log(result.get('total')); // 20
+console.log(result === env);      // true
+```
+
+This is a flat binding store. There is no parent environment, block scope, or closure implementation. A second declaration of the same name replaces the first binding.
+
+## Errors and boundaries
+
+| Input | Current outcome |
+| --- | --- |
+| `let result = missing + 1;` | `Undefined variable: missing` |
+| `let result = 2` | `Expected SEMICOLON but got EOF` |
+| `let result = (2 + 3;` | `Expected RPAREN but got SEMICOLON` |
+| `let result = "hello";` | Parses, then throws `Cannot evaluate node: StringLiteral` |
+| `let result = true;` | Parser rejects the `BOOLEAN` token |
+| `2 + 3;` | Parser expects a `LET` token |
+| `let result = -3;` | Parser rejects unary `MINUS` |
+
+Unknown characters may be skipped silently by the lexer, so a successful run does not establish that all input was valid. Decimal literals, comments, string escapes, robust string errors, comparison evaluation, control flow, and functions remain unfinished. See the [README limitations](../README.md#current-limitations) for the full current boundary.
+
+## Module reference
+
+All three modules use CommonJS and can be loaded directly by path:
+
+| Module | Export | Main operation |
 | --- | --- | --- |
-| `LET` | `"let"` | 1 |
-| `IDENTIFIER` | `"score"` | 1 |
-| `ASSIGN` | `"="` | 1 |
-| `NUMBER` | `42` | 1 |
-| `SEMICOLON` | `";"` | 1 |
-| `EOF` | `null` | 1 |
+| `lexer.js` | `Lexer` | `new Lexer(source).tokenize()` returns tokens. |
+| `parser.js` | `Parser` | `new Parser(tokens).parseProgram()` returns a `Program` AST. |
+| `interpreter.js` | `evaluate` | `evaluate(program, optionalMap)` returns the environment. |
 
-Change the example string in [lexer-demo.cjs](lexer-demo.cjs) to explore another input. This example demonstrates tokenization, not evaluation.
+There is no package-level entry point. `TokenType`, `Token`, and the AST-constructor object are internal implementation details rather than exported APIs.
 
-## Inside the machine
+## Documentation and artwork
 
-```text
-Source text -> Lexer -> Tokens -> Parser -> Syntax tree -> Evaluator -> Result
-                                                          ^
-                                                     Environments
-                                                     names + scopes
-```
+The [README](../README.md) contains setup, supported features, verification commands, the roadmap, and animation-regeneration instructions. The [renderer](../scripts/render_readme.py) generates the animated console and [still image](../assets/readme/console-still.png); all essential instructions are also available as Markdown text.
 
-In [lexer.js](../a-programming-language-interpreter/lexer.js), `TokenType` names categories, `Token` stores `type`, `value`, and `line`, and `Lexer` scans the input. `peek()` inspects a character; `advance()` consumes it. Dedicated readers handle numbers, words, and strings.
-
-The lexer currently recognizes whole numbers, double-quoted strings, booleans, identifiers, `let`, assignment, arithmetic symbols, several comparison and logical symbols, delimiters, spaces, tabs, and line breaks. It appends an EOF token.
-
-In [parser.js](../a-programming-language-interpreter/parser.js), the initial AST helpers create `Program`, `NumberLiteral`, `StringLiteral`, and `Identifier` objects. `Parser` stores a token array and cursor, with `peek()`, `advance()`, and `expect(type)`. There is no complete parsing method yet.
-
-## Build log and limitations
-
-- Some keyword branches and the `==` / `===` branches refer to token types that are not defined yet.
-- Decimal numbers, string escapes, and comments need work.
-- Unknown characters are skipped, and unterminated strings do not produce an error.
-- The parser's `expect()` assumes a token exists. EOF/error handling needs further work.
-- Operator precedence, statements, variable environments, and evaluation are future stages.
-
-Next steps:
-
-1. Complete token definitions and lexer errors.
-2. Add a reusable module entry point and meaningful lexer tests.
-3. Build expression parsing and operator precedence.
-4. Add environments, evaluation, control flow, functions, and closures.
-5. Add a REPL and file runner.
-
-[CLAUDE.md](../a-programming-language-interpreter/CLAUDE.md) contains the broader learning plan. Its proposed `src/` layout and runner commands describe future work.
-
-## Repository map
-
-```text
-.
-├── README.md                       # Entirely visual animated console
-├── assets/
-│   ├── readme-hero.svg              # Previous banner, retained
-│   └── readme/
-│       ├── console.gif             # Looping README animation
-│       └── console-still.png       # Still / reduced-motion fallback
-├── docs/
-│   ├── GUIDE.md                    # This copyable text guide
-│   └── lexer-demo.cjs              # Runs the existing lexer example
-├── scripts/
-│   └── render_readme.py            # Editable artwork and motion source
-└── a-programming-language-interpreter/
-    ├── CLAUDE.md
-    ├── lexer.js
-    └── parser.js
-```
-
-## Check the code
-
-From the repository root:
-
-```bash
-node --check a-programming-language-interpreter/lexer.js
-node --check a-programming-language-interpreter/parser.js
-node --check docs/lexer-demo.cjs
-node docs/lexer-demo.cjs
-```
-
-Syntax checks confirm that files parse. The walkthrough checks one input; neither proves full language support.
-
-## Edit the animated README
-
-The editable source is [scripts/render_readme.py](../scripts/render_readme.py). It draws a compact 800 × 2200 black console displayed at up to 720 pixels wide, with larger type and four concise sections: the pet, token walkthrough, build status, and boot instructions. The full project details stay on this page. All colors are grayscale. Essential text stays visible in every frame.
-
-To regenerate the assets, use Python 3.10+ and Pillow 10.1+ in a virtual environment:
-
-```bash
-python3 -m venv /tmp/interpreter-readme-venv
-/tmp/interpreter-readme-venv/bin/pip install 'Pillow>=10.1'
-/tmp/interpreter-readme-venv/bin/python scripts/render_readme.py
-```
-
-Python and Pillow are only needed to edit the artwork. They are not interpreter runtime dependencies. The renderer uses an installed monospace font (Menlo on macOS, DejaVu Sans Mono on Linux) with a Pillow fallback, plus its own bitmap title and sprites. Different installed fonts can slightly change regenerated typography.
-
-The GIF is an eight-second loop with 64 frames. A still PNG is selected through a `<picture>` source when the viewer honors `prefers-reduced-motion`; it can also be [opened directly](../assets/readme/console-still.png). The image links to this guide so instructions stay accessible and copyable.
-
-GitHub [supports GIF images](https://docs.github.com/en/repositories/working-with-files/using-files/working-with-non-code-files). The README does not require executable React, JavaScript, an iframe, or an external image service. The reference's pet silhouette, antennae, faces, and LCD behavior informed the design; its service-health metrics were replaced with truthful project information.
+[`CLAUDE.md`](../a-programming-language-interpreter/CLAUDE.md) is a broader learning plan. Its proposed layout and future features should not be read as the current implementation.

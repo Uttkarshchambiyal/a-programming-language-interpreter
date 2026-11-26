@@ -143,7 +143,7 @@ def static_scene():
         d.rectangle((x, 440, x + 3, 442), fill=70)
     center(d, 482, "ONE TOKEN AT A TIME.", 28, WHITE)
 
-    screen(d, 568, 1102, "01 / TOKENS", "LEXER / IN PROGRESS")
+    screen(d, 568, 1102, "01 / TOKENS", "LEXER / PARTIAL")
     d.rounded_rectangle((72, 658, 728, 724), radius=8, fill=13, outline=EDGE)
     text(d, (94, 672), "> let score = 42;", 32, WHITE)
     text(d, (96, 750), "TYPE", 21, MUTED)
@@ -159,12 +159,12 @@ def static_scene():
         text(d, (654, y), "1", 27, MUTED)
     center(d, 1050, "Source in. Six tokens out.", 26, MUTED)
 
-    screen(d, 1126, 1670, "02 / BUILD STATUS", "EARLY STAGE")
+    screen(d, 1126, 1670, "02 / BUILD STATUS", "CORE RUNNING")
     stages = [
         ("01", "LEXER", "Characters -> tokens", "IN PROGRESS"),
-        ("02", "PARSER", "AST + token helpers", "STARTED"),
-        ("03", "SCOPES", "Names -> bindings", "PLANNED"),
-        ("04", "EVALUATOR", "Syntax tree -> result", "PLANNED"),
+        ("02", "PARSER", "let + precedence", "WORKING"),
+        ("03", "BINDINGS", "Flat Map environment", "BASIC"),
+        ("04", "EVALUATOR", "Syntax tree -> result", "WORKING"),
     ]
     for i, (number, name, description, state) in enumerate(stages):
         y = 1214 + i * 76
@@ -173,18 +173,19 @@ def static_scene():
         text(d, (163, y + 6), name, 28, WHITE)
         text(d, (163, y + 39), description, 22, MUTED)
         length = d.textlength(state, font=font(18))
-        text(d, (710 - length, y + 12), state, 18, TEXT if i < 2 else MUTED)
+        text(d, (710 - length, y + 12), state, 18, TEXT)
     d.line((79, 1248, 79, 1476), fill=EDGE, width=2)
     copy(d, 74, 1540, [
-        "NEXT: token errors + expression parsing.",
-        "Then scopes, evaluator, tests + REPL.",
+        "NEXT: lexer errors + string evaluation.",
+        "Then tests, scopes + control flow.",
     ], size=26, leading=42)
 
     screen(d, 1694, 2034, "03 / RUN IT", "NO NPM DEPENDENCIES")
     text(d, (74, 1790), "From the repository root:", 28, WHITE)
-    d.rounded_rectangle((72, 1844, 728, 1918), radius=8, fill=13, outline=EDGE)
-    text(d, (90, 1862), "$ node docs/lexer-demo.cjs", 30, WHITE)
-    center(d, 1964, "Full interpreter still in progress.", 26, MUTED)
+    d.rounded_rectangle((72, 1838, 728, 1930), radius=8, fill=13, outline=EDGE)
+    text(d, (90, 1848), "cd a-programming-language-interpreter", 26, WHITE)
+    text(d, (90, 1888), "$ node run.js", 30, WHITE)
+    center(d, 1964, "let + arithmetic + variable lookup.", 26, MUTED)
 
     # One linked console; the full text and commands remain in the guide.
     for x, letter, label in [(150, "A", "READ"), (362, "B", "TRACE"), (574, "C", "BUILD")]:
@@ -221,13 +222,13 @@ def animated_scene(base, tick):
     row = (tick // 8) % 6
     y = 798 + row * 40
     d.polygon([(76, y), (83, y + 7), (76, y + 14)], fill=WHITE)
-    # The planned pipeline is a diagram, not claimed runtime behavior.
+    # Pipeline activity is illustrative, not live runtime telemetry.
     packet_y = 1248 + round(228 * (tick / (FRAMES - 1)))
     d.rectangle((75, packet_y - 5, 83, packet_y + 5), fill=WHITE)
     # A terminal cursor and footer speaker cells complete the animated housing.
     if tick % 12 < 6:
-        cursor_x = round(90 + d.textlength("$ node docs/lexer-demo.cjs", font=font(30))) + 12
-        d.rectangle((cursor_x, 1866, cursor_x + 10, 1896), fill=WHITE)
+        cursor_x = round(90 + d.textlength("$ node run.js", font=font(30))) + 12
+        d.rectangle((cursor_x, 1892, cursor_x + 10, 1922), fill=WHITE)
     for i in range(5):
         h = 3 + round(8 * (1 + math.sin(phase + i)))
         d.rectangle((716 + i * 4, 2085 - h, 717 + i * 4, 2085), fill=100)
